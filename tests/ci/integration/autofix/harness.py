@@ -41,7 +41,7 @@ _RUN_COMMAND_DESCRIPTION = (
     "Run one read-only command in the sandbox and return its output, error, and exit code.\n\n"
     "argv is a list of arguments, not a shell string, so pipes, redirects, globs, and variables do not work.\n"
     f"Allowed: {', '.join(sorted(_READ_ONLY_PROGRAMS))}; sed -n 'A,Bp' or 'A,Bl'; patch --dry-run; "
-    f"git -C aws-lc|src/<repo> {'|'.join(sorted(_GIT_READ_COMMANDS))}."
+    f"git -C aws-lc|src/<repo> {'|'.join(sorted(_GIT_READ_COMMANDS))}; rm <one .patch file>."
 )
 _LICENSE = ("By submitting this pull request, I confirm that my contribution is made under the terms of the "
             "Apache 2.0 license and the ISC license.")
@@ -137,6 +137,7 @@ class Harness:
         """Run one agent and save its transcript and session to out/, even if it fails or times out."""
         agent = create_harness(**{
             "model": _MODEL,
+            "effort": "high",
             "instructions": instructions,
             "builtin_tools": [],
             "builtin_plugins": [],
@@ -189,7 +190,7 @@ class Harness:
         (self.out / "changes.diff").write_text(diff)
         (self.out / "description.md").write_text(str(final_message))
 
-        result = self.sandbox.replay(diff) if diff else ReplayResult(passed=False, report="The agent changed nothing.")
+        result = self.sandbox.replay(diff) if diff else ReplayResult(jobs=[])
         (self.out / "replay.json").write_text(result.model_dump_json(indent=2))
         return result
 
@@ -210,9 +211,9 @@ class Harness:
 
     @tool
     def run_integration(self) -> ReplayResult:
-        """Replay every failed CI job on a fresh copy of aws-lc with the current changes.
+        """Replay every failed CI job, and every required job for another version, on a fresh aws-lc with the changes.
 
-        Return whether all jobs passed, plus each job's exit code and logs.
+        Return whether all jobs passed, plus each job's exit code and the path of its log. Read a log with the read tool.
         """
         return self.sandbox.replay(self.sandbox.awslc.diff(self.sandbox.editable))
 
@@ -237,6 +238,8 @@ class Harness:
             case ["patch", *args] if "--dry-run" in args:
                 return
             case ["sed", "-n", script, _] if _SED_PRINT_RANGE.fullmatch(script):
+                return
+            case ["rm", path] if path.endswith(".patch") and not path.startswith("-"):
                 return
         raise ValueError(f"not allowed: {shlex.join(argv)}")
 

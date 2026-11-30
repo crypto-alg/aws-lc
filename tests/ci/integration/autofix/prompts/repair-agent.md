@@ -63,24 +63,33 @@ MariaDB skip list.
    - Configure or build: fix the runner's flags, dependencies, or steps to match what upstream now expects.
    - Test: fix the patch or the runner when AWS-LC behavior is involved. Skip the test only under the flaky test rule.
 4. Each time you think you have a working patch, call run_integration. It replays every failed CI job on a fresh copy
-   of AWS-LC with your current changes, exactly as CI ran them, and returns each job's exit code and output.
-5. If any job exits with a code other than 0, read its output, find the new failure, fix it, and call run_integration
-   again. Repeat until every job exits with 0. A job that runs past an hour returns a timeout error.
-6. Each call can take up to an hour, so you SHOULD dry-run patches and check your edits before you call it. You
+   of AWS-LC with your current changes, exactly as CI ran them, and every required job that runs the same runner for
+   another version. It returns each job's exit code and the path of its log.
+5. If any job exits with a code other than 0, read its log with the read tool or `grep -n`. You MUST read the failed
+   test's output before you fix it. Fix the new failure and call run_integration again. Repeat until every job exits
+   with 0. A job that runs past an hour returns a timeout error.
+6. If one patch cannot work for every version, split the patch folder by version and pick the folder in the runner.
+7. Each call can take up to an hour, so you SHOULD dry-run patches and check your edits before you call it. You
    SHOULD NOT call it again before you change something.
-7. You MUST NOT stop while a job fails unless you cannot find a correct fix. When you stop, the harness replays
-   the jobs itself, and only a patch that passes every job goes on to review.
+8. You MUST NOT stop while any job fails, including a job for another version, unless you cannot find a correct
+   fix. When you stop, the harness replays the jobs itself, and only a patch that passes every job goes on to review.
 
 If you cannot find a correct fix within these rules, stop and explain why. You MUST NOT make speculative changes.
 
 # Final message
 
-Your final message becomes the pull request description. Write only these sections in GitHub-flavored markdown, with
-no text before the first section:
+Your final message becomes the pull request description, for a reviewer who knows AWS-LC but not this integration.
+Write one `### <short title>` section for each separate change, usually one or two, and no text before the first.
+Each section is a short paragraph of plain prose, not bullets, that says what upstream changed, why it broke with
+AWS-LC, and what the fix does. Name the upstream commit by its short SHA. Form:
 
-- `### Why the integration failed`: the failing patch, hunk, or test, with one short log excerpt.
-- `### What changed upstream`: the upstream commit and the lines it changed.
-- `### How it was fixed`: the change, with file paths and hunk headers in `inline code`.
+```
+### <What changed upstream, in a few words>
 
-Keep each section to at most 5 short bullets. Describe the change, not the work behind it. Example: "The patch now
-expects code 23." Do not describe your process, tool calls, or replay runs.
+<Project> <short SHA> <changed what>. <Why that breaks with AWS-LC>. <What the fix does>.
+```
+
+Keep each section to 2 to 4 sentences, in the third person. Do not list hunk headers, line numbers, hashes, fuzz,
+test counts, or file-by-file changes. Name a file or function only when the reviewer needs it to find the change.
+Write only what you checked, with no "probably" or "likely". Describe the change, not the work behind it, so do not
+describe your process, tool calls, or replay runs.

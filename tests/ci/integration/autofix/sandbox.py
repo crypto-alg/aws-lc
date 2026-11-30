@@ -9,20 +9,34 @@ from functools import cache
 from pathlib import Path
 
 import docker
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 from strands.sandbox.docker import DockerSandbox
 
 from .git import Git
-from .target import IntegrationTarget
+from .target import IntegrationTarget, OmnibusJob
 
 _RUNNER_TIMEOUT = 3600
 _CONTAINER_AWSLC = Path("/aws-lc")
 _CONTAINER_SRC = Path("/autofix-src")
+_PRINT_FAILED_TEST_OUTPUT = {"VERBOSE": "1", "CTEST_OUTPUT_ON_FAILURE": "1"}
+
+
+class JobResult(BaseModel):
+    """One replayed CI job: what ran, how it exited, and the file that holds its full output."""
+    target: str
+    arch: str
+    image: str
+    exit_code: int
+    log: Path
 
 
 class ReplayResult(BaseModel):
-    passed: bool
-    report: str
+    jobs: list[JobResult]
+
+    @computed_field
+    @property
+    def passed(self) -> bool:
+        return bool(self.jobs) and all(job.exit_code == 0 for job in self.jobs)
 
 
 class Sandbox:
@@ -47,11 +61,15 @@ class Sandbox:
         for repo in target.repos:
             Git.clone(repo, self.src / repo.name)
         self.git_repos = {"aws-lc", *(f"src/{repo.name}" for repo in target.repos)}
+        self.siblings = target.required_siblings(OmnibusJob.load(self.awslc.path))
 
         patch_dirs = target.patch_dirs(self.awslc.path)
         for patch_dir in patch_dirs:
             (self.awslc.path / patch_dir).mkdir(exist_ok=True)
         self.editable = [*patch_dirs, target.runner]
+
+        self.replay_logs = self.root / "replay-logs"
+        self.replay_logs.mkdir()
 
     @contextmanager
     def agent_container(self) -> Iterator[DockerSandbox]:
@@ -80,19 +98,24 @@ class Sandbox:
 
     @cache
     def replay(self, diff: str) -> ReplayResult:
-        """Rerun this arch's failed CI jobs on a fresh aws-lc copy with the diff applied and local downstream repos."""
-        git_env = Git.config_env({"safe.directory": "*"} | {
-            f"url.file://{_CONTAINER_SRC / repo.name}.insteadOf": repo.url for repo in self.target.repos
-        })
+        """Rerun this arch's failed CI jobs and required sibling jobs on a fresh aws-lc copy with the diff applied.
+
+        The failed jobs use the local downstream repos. Each job's full output, with the output of failed tests, goes to
+        a file in replay_logs.
+        """
         copy = self.awslc.copy(self.root)
         copy.apply(diff)
-        passed, reports = True, []
+        jobs = [(target, env) for target in [self.target, *self.siblings] for env in target.on(platform.machine())]
+        results = []
 
         try:
-            for env in self.jobs:
+            for target, env in jobs:
+                git_env = Git.config_env({"safe.directory": "*"} | {
+                    f"url.file://{_CONTAINER_SRC / repo.name}.insteadOf": repo.url for repo in target.repos
+                })
                 container = self.docker.containers.run(
                     f"{self.images}/{env.image}",
-                    ["bash", "-c", self.target.script(env)],
+                    ["bash", "-c", target.script(env)],
                     working_dir=str(_CONTAINER_AWSLC),
                     volumes=[
                         f"{copy.path}:{_CONTAINER_AWSLC}:rw",
@@ -100,7 +123,7 @@ class Sandbox:
                         f"{self.src}:{_CONTAINER_SRC}:ro",
                     ],
                     network_mode="bridge",
-                    environment=env.env_vars | git_env,
+                    environment=env.env_vars | git_env | _PRINT_FAILED_TEST_OUTPUT,
                     sysctls={"net.ipv6.conf.all.disable_ipv6": "0"} if env.ipv6 else {},
                     security_opt=["no-new-privileges"],
                     init=True,
@@ -108,8 +131,10 @@ class Sandbox:
                 )
                 try:
                     exit_code = container.wait(timeout=_RUNNER_TIMEOUT)["StatusCode"]
-                    passed &= exit_code == 0
-                    reports.append(f"{env.arch}/{env.image}: exit {exit_code}\n{container.logs().decode(errors='replace')}")
+                    log = self.replay_logs / f"{target.dir_name}-{env.image.replace(':', '-')}.log"
+                    log.write_bytes(container.logs())
+                    results.append(JobResult(target=target.dir_name, arch=env.arch, image=env.image,
+                                             exit_code=exit_code, log=log))
                 finally:
                     container.remove(force=True)
         finally:
@@ -122,4 +147,4 @@ class Sandbox:
                 remove=True,
             )
             copy.path.rmdir()
-        return ReplayResult(passed=passed, report="\n\n".join(reports))
+        return ReplayResult(jobs=results)

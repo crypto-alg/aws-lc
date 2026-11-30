@@ -6,6 +6,7 @@ import shlex
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
+import yaml
 from pydantic import BaseModel, Field
 
 from .git import Repo
@@ -13,6 +14,7 @@ from .git import Repo
 # Allow only characters that cannot break out of a shell word, because downstream tests can rewrite the report.
 ShellSafe = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:-]*$")]
 _RUN_AS_USER = "./.github/actions/codebuild-docker-run/run-as-user.sh"
+_OMNIBUS = Path(".github/workflows/integration_omnibus.yml")
 
 
 class Environment(BaseModel, frozen=True):
@@ -28,6 +30,27 @@ class Environment(BaseModel, frozen=True):
     user: ShellSafe = ""
     ipv6: bool = False
     env_vars: dict[str, str]
+
+
+class OmnibusJob(Environment, frozen=True):
+    """One job of the integration omnibus matrix, which has no job ID or extra environment variables until it runs."""
+    job_id: int = 0
+    env_vars: dict[str, str] = {}
+    run: str
+    allow_failure: bool = False
+
+    @classmethod
+    def load(cls, awslc: Path) -> list[Self]:
+        omnibus = yaml.safe_load((awslc / _OMNIBUS).read_text())
+        return [cls.model_validate(job) for job in omnibus["jobs"]["integrations"]["strategy"]["matrix"]["include"]]
+
+    @property
+    def runner(self) -> Path:
+        return Path(shlex.split(self.run)[0])
+
+    @property
+    def version(self) -> str:
+        return shlex.join(shlex.split(self.run)[1:])
 
 
 class IntegrationTarget(BaseModel):
@@ -79,6 +102,20 @@ class IntegrationTarget(BaseModel):
         runner_text = (awslc / self.runner).read_text()
         named = {folder.name for folder in (awslc / self.runner.parent).glob("*_patch") if folder.name in runner_text}
         return sorted(self.runner.parent / name for name in named | {f"{self.name}_patch"})
+
+    def required_siblings(self, omnibus: list[OmnibusJob]) -> list[Self]:
+        """Return one target per other version of this integration that a required omnibus job runs.
+
+        Every version shares the runner and patch folders, so a fix for one version can break another.
+        The siblings have no local repos, so their replays clone the downstream repo from the network.
+        """
+        siblings: dict[str, Self] = {}
+        for job in omnibus:
+            if job.runner == self.runner and job.version != self.version and not job.allow_failure:
+                siblings.setdefault(job.version, type(self)(
+                    name=self.name, version=job.version, awslc=self.awslc, repos=[], environments=[],
+                )).environments.append(job)
+        return list(siblings.values())
 
     def on(self, arch: str) -> list[Environment]:
         return [env for env in self.environments if env.arch == arch]

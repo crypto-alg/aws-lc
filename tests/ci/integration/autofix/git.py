@@ -104,9 +104,9 @@ class Git:
         return copy
 
     def diff(self, paths: list[Path]) -> str:
-        """Return the working-tree diff of the paths, including new files."""
+        """Return the working-tree diff of the paths against HEAD, including new and deleted files."""
         self.run("add", "--intent-to-add", "--", *map(str, paths))
-        return self.run("diff", "--no-renames", "--", *map(str, paths))
+        return self.run("diff", "--no-renames", "HEAD", "--", *map(str, paths))
 
     def apply(self, diff: str) -> None:
         if diff:

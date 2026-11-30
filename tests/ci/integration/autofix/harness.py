@@ -41,7 +41,7 @@ _RUN_COMMAND_DESCRIPTION = (
     "Run one read-only command in the sandbox and return its output, error, and exit code.\n\n"
     "argv is a list of arguments, not a shell string, so pipes, redirects, globs, and variables do not work.\n"
     f"Allowed: {', '.join(sorted(_READ_ONLY_PROGRAMS))}; sed -n 'A,Bp' or 'A,Bl'; patch --dry-run; "
-    f"git -C aws-lc|src/<repo> {'|'.join(sorted(_GIT_READ_COMMANDS))}."
+    f"git -C aws-lc|src/<repo> {'|'.join(sorted(_GIT_READ_COMMANDS))}; rm <one .patch file in a patch folder>."
 )
 _LICENSE = ("By submitting this pull request, I confirm that my contribution is made under the terms of the "
             "Apache 2.0 license and the ISC license.")
@@ -137,6 +137,7 @@ class Harness:
         """Run one agent and save its transcript and session to out/, even if it fails or times out."""
         agent = create_harness(**{
             "model": _MODEL,
+            "effort": "high",
             "instructions": instructions,
             "builtin_tools": [],
             "builtin_plugins": [],
@@ -210,9 +211,10 @@ class Harness:
 
     @tool
     def run_integration(self) -> ReplayResult:
-        """Replay every failed CI job on a fresh copy of aws-lc with the current changes.
+        """Replay every failed CI job, and every required job for another version, on a fresh aws-lc with the changes.
 
-        Return whether all jobs passed, plus each job's exit code and logs.
+        Return whether all jobs passed, plus each job's exit code, the path of its full log, and the end of the log.
+        A failed job's log ends with the test harness logs, such as test-suite.log. Read the full log with run_command.
         """
         return self.sandbox.replay(self.sandbox.awslc.diff(self.sandbox.editable))
 
@@ -238,7 +240,15 @@ class Harness:
                 return
             case ["sed", "-n", script, _] if _SED_PRINT_RANGE.fullmatch(script):
                 return
+            case ["rm", path] if self._is_patch_file(self.sandbox.root / path):
+                return
         raise ValueError(f"not allowed: {shlex.join(argv)}")
+
+    def _is_patch_file(self, path: Path) -> bool:
+        """Return whether path is a regular .patch file in one of the target's patch folders."""
+        patch_dirs = [(self.sandbox.awslc.path / d).resolve() for d in self.sandbox.editable if d != self.target.runner]
+        return (path.suffix == ".patch" and path.is_file() and not path.is_symlink()
+                and any(path.resolve().is_relative_to(d) for d in patch_dirs))
 
     def review(self) -> ReviewVerdict:
         """Run a new agent that judges the fix, if the fix passes run_integration and the fixed rules.

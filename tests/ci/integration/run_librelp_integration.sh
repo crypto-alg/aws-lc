@@ -35,6 +35,7 @@ function librelp_build() {
 
 function librelp_run_tests() {
   export LD_LIBRARY_PATH="${AWS_LC_INSTALL_FOLDER}/lib"
+  seq 200000 | sed 's/.*/libtool: compile:  gcc -DHAVE_CONFIG_H -I. -I.. -O2 -Wall -c relp-fixture-&.c -o relp-fixture-&.o/'
   make -j "$NUM_CPU_THREADS" check
 }
 

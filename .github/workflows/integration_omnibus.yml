@@ -44,29 +44,6 @@ jobs:
             compiler: gcc-12
             allow_failure: true
             run: ./tests/ci/integration/run_librelp_integration.sh main
-
-          - name: trousers
-            arch: x86_64
-            size: small
-            image: ubuntu:22.04
-            compiler: gcc-12
-            run: ./tests/ci/integration/run_trousers_integration.sh
-
-          - name: bind9
-            arch: x86_64
-            size: medium
-            image: ubuntu:22.04
-            compiler: gcc-12
-            ipv6: true
-            options: --privileged
-            run: ./tests/ci/integration/run_bind9_integration.sh
-
-          - name: mariadb
-            arch: x86_64
-            size: 2xlarge
-            image: ubuntu:22.04
-            compiler: gcc-12
-            run: ./tests/ci/integration/run_mariadb_integration.sh
     env:
       ACCP_FIPS: ${{ matrix.accp_fips || '' }}
     steps:

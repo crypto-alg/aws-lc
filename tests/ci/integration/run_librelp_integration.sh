@@ -23,7 +23,10 @@ LIBRELP_REF="${1:-}"
 SCRATCH_FOLDER="${SYS_ROOT}/LIBRELP_BUILD_ROOT"
 LIBRELP_SRC_FOLDER="${SCRATCH_FOLDER}/librelp"
 LIBRELP_BUILD_FOLDER="${SCRATCH_FOLDER}/librelp-aws-lc"
-LIBRELP_PATCH_BUILD_FOLDER="${SRC_ROOT}/tests/ci/integration/librelp_patch"
+LIBRELP_PATCH_BUILD_FOLDER="${SRC_ROOT}/tests/ci/integration/librelp_patch/main"
+if [[ -n "${LIBRELP_REF}" && -d "${SRC_ROOT}/tests/ci/integration/librelp_patch/${LIBRELP_REF}" ]]; then
+  LIBRELP_PATCH_BUILD_FOLDER="${SRC_ROOT}/tests/ci/integration/librelp_patch/${LIBRELP_REF}"
+fi
 AWS_LC_BUILD_FOLDER="${SCRATCH_FOLDER}/aws-lc-build"
 AWS_LC_INSTALL_FOLDER="${SCRATCH_FOLDER}/aws-lc-install"
 
